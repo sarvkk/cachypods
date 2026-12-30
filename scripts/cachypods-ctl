@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Cachypods CLI helper — controls the Liquid Glass AirPods panel & librepods daemon.
+set -euo pipefail
+
+XDG_STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
+STATE_PATH="${XDG_STATE_HOME}/librepods/status.json"
+SOCK_PATH="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/librepods.sock"
+CTL="${CACHYPODS_CTL:-$HOME/.local/bin/librepods-ctl}"
+if [[ ! -x "$CTL" ]]; then
+  CTL="librepods-ctl"
+fi
+
+cmd="${1:-status}"
+
+case "$cmd" in
+  toggle|open|close|cycle)
+    exec qs -c liquid-glass ipc call pods "$cmd"
+    ;;
+  check)
+    echo "STATE_PATH: $STATE_PATH ($( [[ -f "$STATE_PATH" ]] && echo exists || echo missing ))"
+    echo "SOCK_PATH:  $SOCK_PATH ($( [[ -S "$SOCK_PATH" ]] && echo exists || echo missing ))"
+    echo "CTL:        $CTL ($( command -v "$CTL" >/dev/null 2>&1 || [[ -x "$CTL" ]] && echo found || echo missing ))"
+    echo "SERVICE:    $( systemctl --user is-active librepods.service 2>/dev/null || true )"
+    echo "QUICKSHELL: $( command -v qs >/dev/null 2>&1 && qs --version 2>/dev/null || echo missing )"
+    echo "UI_LINK:    ${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/liquid-glass/pods ($( [[ -e "${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/liquid-glass/pods" ]] && echo ok || echo missing ))"
+    ;;
+  status)
+    if [[ -f "$STATE_PATH" ]]; then
+      if command -v jq >/dev/null 2>&1; then
+        jq . "$STATE_PATH"
+      else
+        python3 -m json.tool "$STATE_PATH"
+      fi
+    else
+      echo "{\"ok\": false, \"error\": \"No status file at $STATE_PATH\", \"daemonReachable\": false}"
+      exit 1
+    fi
+    ;;
+  start|stop|restart|logs)
+    case "$cmd" in
+      start|stop|restart) systemctl --user "$cmd" librepods.service ;;
+      logs) journalctl --user -u librepods.service -f ;;
+    esac
+    ;;
+  -h|--help|help)
+    cat <<'EOF'
+Usage: cachypods-ctl <command>
+
+Panel commands:
+  toggle              Toggle the Liquid Glass AirPods panel in MacBar
+  open                Open the AirPods panel
+  close               Close the AirPods panel
+  cycle               Cycle listening mode (Off / Transp. / Adaptive / ANC)
+
+Daemon commands:
+  status              Pretty-print librepods status.json
+  check               Check daemon, socket, service, and Quickshell integration
+  start|stop|restart  Control librepods.service
+  logs                Follow librepods.service logs
+
+Forwarded librepods-ctl verbs:
+  noise:off | noise:anc | noise:transparency | noise:adaptive | noise:cycle
+  adaptive:0..100 | ca:on | ca:off | onebud:on | onebud:off
+  ear:one | ear:both | ear:off | connect | disconnect | forget
+EOF
+    ;;
+  *)
+    exec "$CTL" "$cmd"
+    ;;
+esac
